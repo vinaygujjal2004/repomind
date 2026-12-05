@@ -19,8 +19,9 @@ def get_model():
 class VectorRetriever:
     def __init__(self, chunks, cache_dir=".cache"):
         self.chunks = chunks
-        # Put the file path in the text so filenames also help the search
-        texts = [f"{c['path']}\n{c['text']}" for c in chunks]
+        # Put the file path and symbol name (function/class) in the text,
+        # so filenames and function names also help the search
+        texts = [f"{c['path']} {c.get('symbol', '')}\n{c['text']}" for c in chunks]
 
         # Cache key = hash of all chunk texts, so a changed repo gets a new cache
         key = hashlib.md5("".join(texts).encode("utf-8")).hexdigest()
