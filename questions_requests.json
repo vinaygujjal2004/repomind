@@ -1,0 +1,160 @@
+{
+    "repo": "https://github.com/psf/requests",
+    "questions": [
+        {
+            "q": "What happens when a server sends back a redirect, and how does it stop if the redirects never end?",
+            "files": [
+                "src/requests/sessions.py"
+            ],
+            "keywords": [
+                "resolve_redirects",
+                "TooManyRedirects"
+            ]
+        },
+        {
+            "q": "When I call session.send(), how does the request actually get handed to the code that talks to the network?",
+            "files": [
+                "src/requests/sessions.py",
+                "src/requests/adapters.py"
+            ],
+            "keywords": [
+                "def send",
+                "get_adapter"
+            ]
+        },
+        {
+            "q": "How do cookies from a server's response get stored so they're sent back on my next request?",
+            "files": [
+                "src/requests/cookies.py",
+                "src/requests/sessions.py"
+            ],
+            "keywords": [
+                "extract_cookies_to_jar",
+                "RequestsCookieJar"
+            ]
+        },
+        {
+            "q": "How does the library build the Authorization header when I pass a username and password?",
+            "files": [
+                "src/requests/auth.py"
+            ],
+            "keywords": [
+                "_basic_auth_str",
+                "HTTPBasicAuth"
+            ]
+        },
+        {
+            "q": "How does digest authentication respond after the server rejects the first request with a 401?",
+            "files": [
+                "src/requests/auth.py"
+            ],
+            "keywords": [
+                "handle_401",
+                "build_digest_header"
+            ]
+        },
+        {
+            "q": "Where do the connect and read timeouts I give get applied to the actual connection?",
+            "files": [
+                "src/requests/adapters.py"
+            ],
+            "keywords": [
+                "ConnectTimeout",
+                "ReadTimeout"
+            ]
+        },
+        {
+            "q": "How is the number of retries for failed connections set up?",
+            "files": [
+                "src/requests/adapters.py"
+            ],
+            "keywords": [
+                "max_retries",
+                "Retry"
+            ]
+        },
+        {
+            "q": "How does it decide which proxy to use for a URL, and when does it skip the proxy completely?",
+            "files": [
+                "src/requests/utils.py",
+                "src/requests/sessions.py"
+            ],
+            "keywords": [
+                "select_proxy",
+                "should_bypass_proxies",
+                "get_environ_proxies"
+            ]
+        },
+        {
+            "q": "Where are the library's own error types defined, and which one do the others inherit from?",
+            "files": [
+                "src/requests/exceptions.py"
+            ],
+            "keywords": [
+                "class RequestException",
+                "class HTTPError"
+            ]
+        },
+        {
+            "q": "How does a response turn its body into a Python object when the server sent JSON?",
+            "files": [
+                "src/requests/models.py",
+                "src/requests/utils.py"
+            ],
+            "keywords": [
+                "def json",
+                "guess_json_utf"
+            ]
+        },
+        {
+            "q": "What makes a 404 or 500 response raise an error instead of being returned quietly?",
+            "files": [
+                "src/requests/models.py"
+            ],
+            "keywords": [
+                "raise_for_status",
+                "HTTPError"
+            ]
+        },
+        {
+            "q": "If the server doesn't say what text encoding it uses, how does the library guess it?",
+            "files": [
+                "src/requests/models.py",
+                "src/requests/utils.py"
+            ],
+            "keywords": [
+                "apparent_encoding",
+                "get_encoding_from_headers"
+            ]
+        },
+        {
+            "q": "How do files I want to upload get packed into the body of the request?",
+            "files": [
+                "src/requests/models.py"
+            ],
+            "keywords": [
+                "_encode_files",
+                "multipart"
+            ]
+        },
+        {
+            "q": "How is a URL tidied up and my query parameters added to it before the request goes out?",
+            "files": [
+                "src/requests/models.py"
+            ],
+            "keywords": [
+                "prepare_url",
+                "_encode_params"
+            ]
+        },
+        {
+            "q": "How can I read a header without worrying whether it was written as Content-Type or content-type?",
+            "files": [
+                "src/requests/structures.py"
+            ],
+            "keywords": [
+                "CaseInsensitiveDict"
+            ]
+        }
+    ]
+}
