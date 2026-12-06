@@ -40,6 +40,82 @@ def retrieve(retriever, question, mode, k=5):
     return retriever.bm25_search(question, k=k)
 
 
+def _set_pending_question(question: str):
+    st.session_state.pending_question = question
+
+
+def suggest_questions(chunks, n=4):
+    """Build up to n deterministic starter questions from indexed chunks without LLM calls."""
+    if n <= 0:
+        return []
+    suggestions = ["How do I install and run this project?"]
+    if n == 1 or not chunks:
+        return suggestions
+
+    has_symbols = any(c.get("symbol") for c in chunks)
+    seen_files, seen_questions = set(), set(suggestions)
+
+    if has_symbols:
+        candidates = []
+        for c in chunks:
+            path = c["path"]
+            sym = c.get("symbol", "")
+            if not path.endswith(".py") or path.startswith("tests/") or "/test" in path:
+                continue
+            if sym.startswith("class "):
+                raw_name = sym[len("class "):].strip()
+                fmt = "What does the {name} class do?"
+            elif sym.startswith("def "):
+                raw_name = sym[len("def "):].strip()
+                fmt = "How does {name} work?"
+            else:
+                continue
+            parts = raw_name.split(".")
+            if any(p.startswith("_") for p in parts) or "__init__" in parts:
+                continue
+            question = fmt.format(name=parts[-1])
+            candidates.append((-len(c["text"]), path, c.get("start_line", 0), sym, question))
+
+        candidates.sort()
+        for _, path, _, _, question in candidates:
+            if path in seen_files or question in seen_questions:
+                continue
+            seen_files.add(path)
+            seen_questions.add(question)
+            suggestions.append(question)
+            if len(suggestions) >= n:
+                break
+    else:
+        by_file = {}
+        for c in chunks:
+            path = c["path"]
+            if not path.endswith(".py") or path.startswith("tests/") or "/test" in path:
+                continue
+            if path not in by_file or len(c["text"]) > by_file[path]:
+                by_file[path] = len(c["text"])
+        if not by_file:
+            for c in chunks:
+                path = c["path"]
+                if path.startswith("tests/") or "/test" in path:
+                    continue
+                if path not in by_file or len(c["text"]) > by_file[path]:
+                    by_file[path] = len(c["text"])
+
+        for path, _ in sorted(by_file.items(), key=lambda item: (-item[1], item[0])):
+            filename = path.rsplit("/", 1)[-1]
+            if filename == "__init__.py":
+                continue
+            question = f"What does {filename} do?"
+            if question in seen_questions:
+                continue
+            seen_questions.add(question)
+            suggestions.append(question)
+            if len(suggestions) >= n:
+                break
+
+    return suggestions
+
+
 def show_sources(sources):
     with st.expander(f"Sources ({len(sources)} chunks used)"):
         for s in sources:
@@ -72,6 +148,8 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 if "retriever" not in st.session_state:
     st.session_state.retriever = None
+if "pending_question" not in st.session_state:
+    st.session_state.pending_question = None
 
 if index_clicked:
     if "github.com/" not in repo_url:
@@ -83,6 +161,7 @@ if index_clicked:
             st.session_state.retriever = retriever
             st.session_state.repo = repo_url.strip()
             st.session_state.messages = []
+            st.session_state.pending_question = None
             st.sidebar.success(f"Indexed {n_files} files into {n_chunks} chunks ({chunk_mode.split(' ')[0]}).")
         except requests.HTTPError:
             st.sidebar.error("Repository not found, or it is private. Only public repos work.")
@@ -106,8 +185,25 @@ else:
             if m.get("sources"):
                 show_sources(m["sources"])
 
-    question = st.chat_input("Ask something, e.g. 'Where is the application context pushed?'")
+    suggestions_slot = st.empty()
+    if not st.session_state.messages and not st.session_state.pending_question:
+        suggestions = suggest_questions(st.session_state.retriever.chunks)
+        with suggestions_slot.container():
+            cols = st.columns(len(suggestions))
+            for i, (col, s) in enumerate(zip(cols, suggestions)):
+                col.button(
+                    s,
+                    key=f"suggest_{i}",
+                    width="stretch",
+                    on_click=_set_pending_question,
+                    args=(s,),
+                )
+
+    typed_question = st.chat_input("Ask something, e.g. 'Where is the application context pushed?'")
+    question = st.session_state.pending_question or typed_question
+    st.session_state.pending_question = None
     if question:
+        suggestions_slot.empty()
         st.session_state.messages.append({"role": "user", "content": question})
         with st.chat_message("user"):
             st.markdown(question)
