@@ -3,9 +3,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from google import genai
 
-MODEL = "models/gemini-4-hydrogen"
-MAX_TRIES = 3  # retry temporary 503 "high demand" errors
-ATTEMPT_TIMEOUT = 30  # seconds to wait for Gemini per attempt before giving up and retrying
+# Models are tried in order. The fast, low-cost Flash-Lite model goes first because
+# gemini-4-hydrogen is new and is often busy on the free tier; it is kept as a fallback.
+PRIMARY_MODEL = os.environ.get("GEMINI_MODEL", "models/gemini-3.5-flash-lite")
+FALLBACK_MODEL = "models/gemini-4-hydrogen"
+ATTEMPTS = [PRIMARY_MODEL, PRIMARY_MODEL, FALLBACK_MODEL]  # two tries on the fast model, one on the other
+ATTEMPT_TIMEOUT = 12  # seconds to wait for Gemini per attempt before moving on
 
 SYSTEM_RULES = """You are RepoMind, an assistant that answers questions about a GitHub repository.
 Rules:
@@ -23,49 +26,52 @@ def build_context(chunks):
     return "\n\n---\n\n".join(parts)
 
 
+def _config(model):
+    cfg = {"max_output_tokens": 3000}
+    if "hydrogen" in model:
+        cfg["thinking_level"] = "low"  # only set for the model known to accept it
+    return cfg
+
+
 def answer(question, chunks):
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         return "Error: GEMINI_API_KEY is not set."
 
     prompt = f"{SYSTEM_RULES}\n\nCONTEXT:\n{build_context(chunks)}\n\nQUESTION: {question}\n\nANSWER:"
+    client = genai.Client(api_key=api_key)
     interaction = None
     last_msg = ""
-    client = genai.Client(api_key=api_key)
-    def _call():
-        return client.interactions.create(
-            model=MODEL,
-            input=prompt,
-            generation_config={"max_output_tokens": 3000, "thinking_level": "low"},
-        )
 
-    for attempt in range(MAX_TRIES):
+    for n, model in enumerate(ATTEMPTS, start=1):
         pool = ThreadPoolExecutor(max_workers=1)
         started = time.time()
         try:
-            interaction = pool.submit(_call).result(timeout=ATTEMPT_TIMEOUT)
-            print(f"[RepoMind] Gemini answered in {time.time() - started:.1f}s (attempt {attempt + 1})", flush=True)
+            future = pool.submit(
+                lambda m=model: client.interactions.create(model=m, input=prompt, generation_config=_config(m))
+            )
+            interaction = future.result(timeout=ATTEMPT_TIMEOUT)
             pool.shutdown(wait=False)
+            print(f"[RepoMind] Gemini answered in {time.time() - started:.1f}s (attempt {n}, model {model})", flush=True)
             break
         except FutureTimeout:
-            last_msg = f"timed out after {ATTEMPT_TIMEOUT}s"
-            print(f"[RepoMind] Gemini attempt {attempt + 1} {last_msg}", flush=True)
             pool.shutdown(wait=False)
-            if attempt < MAX_TRIES - 1:
-                continue
-            return "The AI service is taking too long to respond right now. Please try again in a minute."
+            last_msg = f"timed out after {ATTEMPT_TIMEOUT}s"
+            print(f"[RepoMind] Gemini attempt {n} ({model}) {last_msg}", flush=True)
         except Exception as e:
             pool.shutdown(wait=False)
             last_msg = str(e)
-            low = last_msg.lower()
-            transient = any(t in low for t in ("503", "unavailable", "high demand", "overloaded", "504", "500"))
-            print(f"[RepoMind] Gemini attempt {attempt + 1} failed: {last_msg[:120]}", flush=True)
-            if transient and attempt < MAX_TRIES - 1:
-                time.sleep(2 * (attempt + 1))  # wait 2 s, then 4 s, then retry
-                continue
-            if "429" in last_msg or "quota" in low or "rate" in low or transient:
-                return "The AI service is busy or the free quota is used up. Please try again in a minute."
-            return f"Error while calling Gemini: {last_msg[:200]}"
+            print(f"[RepoMind] Gemini attempt {n} ({model}) failed: {last_msg[:120]}", flush=True)
+            if n < len(ATTEMPTS):
+                time.sleep(1)
+
+    if interaction is None:
+        low = last_msg.lower()
+        if "timed out" in low:
+            return "The AI service is taking too long to respond right now. Please try again in a minute."
+        if any(t in low for t in ("429", "quota", "rate limit", "503", "unavailable", "high demand", "overloaded")):
+            return "The AI service is busy or the free quota is used up. Please try again in a minute."
+        return f"Error while calling Gemini: {last_msg[:200]}"
 
     text = (interaction.output_text or "").strip()
     if not text:
