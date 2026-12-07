@@ -1,7 +1,9 @@
 import os
+import time
 from google import genai
 
 MODEL = "models/gemini-4-hydrogen"
+MAX_TRIES = 3  # retry temporary 503 "high demand" errors
 
 SYSTEM_RULES = """You are RepoMind, an assistant that answers questions about a GitHub repository.
 Rules:
@@ -25,18 +27,27 @@ def answer(question, chunks):
         return "Error: GEMINI_API_KEY is not set."
 
     prompt = f"{SYSTEM_RULES}\n\nCONTEXT:\n{build_context(chunks)}\n\nQUESTION: {question}\n\nANSWER:"
-    try:
-        client = genai.Client(api_key=api_key)
-        interaction = client.interactions.create(
-            model=MODEL,
-            input=prompt,
-            generation_config={"max_output_tokens": 3000, "thinking_level": "low"},
-        )
-    except Exception as e:
-        msg = str(e)
-        if "429" in msg or "quota" in msg.lower() or "rate" in msg.lower():
-            return "The AI service is busy or the free quota is used up. Please try again in a minute."
-        return f"Error while calling Gemini: {msg[:200]}"
+    interaction = None
+    last_msg = ""
+    client = genai.Client(api_key=api_key)
+    for attempt in range(MAX_TRIES):
+        try:
+            interaction = client.interactions.create(
+                model=MODEL,
+                input=prompt,
+                generation_config={"max_output_tokens": 3000, "thinking_level": "low"},
+            )
+            break
+        except Exception as e:
+            last_msg = str(e)
+            low = last_msg.lower()
+            transient = any(t in low for t in ("503", "unavailable", "high demand", "overloaded", "504", "500"))
+            if transient and attempt < MAX_TRIES - 1:
+                time.sleep(2 * (attempt + 1))  # wait 2 s, then 4 s, then retry
+                continue
+            if "429" in last_msg or "quota" in low or "rate" in low or transient:
+                return "The AI service is busy or the free quota is used up. Please try again in a minute."
+            return f"Error while calling Gemini: {last_msg[:200]}"
 
     text = (interaction.output_text or "").strip()
     if not text:
